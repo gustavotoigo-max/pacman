@@ -55,6 +55,9 @@
   .skin canvas { width:52px; height:52px; }
   .skin.sel { border-color:var(--accent); background:#1d1446; box-shadow:0 0 14px rgba(155,255,74,.35); }
   .skin small { font-size:10px; color:var(--muted); font-weight:600; height:12px; }
+  #moveOpt { display:flex; gap:6px; background:#140b33; border:2px solid #2a1f5c; border-radius:14px; padding:4px; }
+  #moveOpt button { font:inherit; font-size:13px; font-weight:700; color:var(--muted); background:none; border:0; border-radius:10px; padding:8px 14px; cursor:pointer; }
+  #moveOpt button.sel { background:var(--accent); color:#10240a; }
   #cast { display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; margin:4px 0; text-align:left; max-width:360px; }
   #cast div { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); line-height:1.2; }
   #cast canvas { width:30px; height:30px; flex:none; }
@@ -89,9 +92,14 @@
   <p id="ovText">Coma todas as sementes do labirinto neon e fuja dos Zumbots!</p>
   <div class="lbl">ESCOLHA SEU PERSONAGEM</div>
   <div id="skins"></div>
+  <div class="lbl">MOVIMENTO</div>
+  <div id="moveOpt">
+    <button data-m="step">1 casa por toque</button>
+    <button data-m="cont">Contínuo</button>
+  </div>
   <div class="lbl" id="castLbl">OS ZUMBOTS</div>
   <div id="cast"></div>
-  <p id="ovHint">Deslize o dedo na tela ou use o controle para mover.<br>Pegue a ✸ pimenta para virar o jogo.</p>
+  <p id="ovHint">Cada toque no controle (ou deslize na tela) anda 1 casa. Segure para continuar andando.<br>Pegue a ✸ pimenta para virar o jogo.</p>
   <button id="play">JOGAR</button>
 </div>
 
@@ -490,7 +498,7 @@ const player = { tx: 0, ty: 0, p: 0, dir: NONE, next: NONE, face: LEFT, x: 0, y:
 let enemies = [];
 
 function resetActors() {
-  Object.assign(player, { tx: START.x, ty: START.y, p: 0, dir: NONE, next: NONE, face: LEFT, x: START.x, y: START.y, moving: false });
+  Object.assign(player, { queue: [], tx: START.x, ty: START.y, p: 0, dir: NONE, next: NONE, face: LEFT, x: START.x, y: START.y, moving: false });
   const relMul = Math.max(0.25, 1 - (level - 1) * 0.2);
   enemies = ENEMY_DEFS.map((d, i) => ({
     ...d, i, x: d.start.x, y: d.start.y, tx: d.start.x, ty: d.start.y, p: 0,
@@ -508,10 +516,17 @@ let bonus = null, popups = [], clock = 0;
 const MODES = [['scatter', 7], ['chase', 20], ['scatter', 7], ['chase', 20], ['scatter', 5], ['chase', 20], ['scatter', 5], ['chase', Infinity]];
 const curMode = () => MODES[Math.min(modeIdx, MODES.length - 1)][0];
 
-const lvlMul = () => Math.min(1 + (level - 1) * 0.05, 1.3);
-const playerSpeed = () => 7.4 * lvlMul() * (frightTime > 0 ? 1.08 : 1);
+const lvlMul = () => Math.min(1 + (level - 1) * 0.06, 1.45);
+// moveMode 'step': each tap/swipe moves exactly one tile. 'cont': keeps walking.
+let moveMode = store.get('move', 'step');
+const SPEEDS = {
+  step: { player: 6.0, enemy: 3.4, fright: 2.3, tunnel: 2.0, eaten: 10 },
+  cont: { player: 5.6, enemy: 5.0, fright: 3.2, tunnel: 2.8, eaten: 12 },
+};
+const SP = () => SPEEDS[moveMode] || SPEEDS.step;
+const playerSpeed = () => SP().player * (moveMode === 'step' ? 1 : lvlMul() * (frightTime > 0 ? 1.08 : 1));
 const enemySpeed = e => {
-  let s = 6.9 * lvlMul();
+  let s = SP().enemy * lvlMul();
   if (e.name === 'Zap' && pelletsLeft < 25) s *= 1.08;
   return s;
 };
@@ -543,7 +558,36 @@ function reverseEnemy(e) {
   else if (!blocked(e.tx + opp(e.dir).x, e.ty + opp(e.dir).y)) e.dir = opp(e.dir);
 }
 
+function updatePlayerStep(dt) {
+  const pl = player, q = pl.queue;
+  // reverse in the middle of a step
+  if (pl.dir !== NONE && q.length && q[0] === opp(pl.dir) && pl.p > 0) {
+    q.shift(); pl.tx = wrapX(pl.tx + pl.dir.x); pl.ty += pl.dir.y; pl.p = 1 - pl.p; pl.dir = opp(pl.dir); pl.face = pl.dir;
+  }
+  let dist = playerSpeed() * dt;
+  while (dist > 0) {
+    if (pl.dir === NONE) {
+      // idle on a tile: take the next queued step that isn't into a wall
+      while (q.length && blocked(pl.tx + q[0].x, pl.ty + q[0].y)) q.shift();
+      if (!q.length) break;
+      pl.dir = q.shift(); pl.face = pl.dir; pl.p = 0;
+    }
+    const rem = 1 - pl.p;
+    if (dist < rem) { pl.p += dist; dist = 0; }
+    else {
+      dist -= rem;
+      pl.tx = wrapX(pl.tx + pl.dir.x); pl.ty += pl.dir.y; pl.p = 0; pl.dir = NONE;
+      eatAt(pl.tx, pl.ty);
+      if (state !== 'play') break;
+    }
+  }
+  pl.moving = pl.dir !== NONE;
+  pl.x = pl.dir === NONE ? pl.tx : pl.tx + pl.dir.x * pl.p;
+  pl.y = pl.dir === NONE ? pl.ty : pl.ty + pl.dir.y * pl.p;
+}
+
 function updatePlayer(dt) {
+  if (moveMode === 'step') return updatePlayerStep(dt);
   const pl = player;
   const nx = pl.next;
   // instant reverse
@@ -650,8 +694,8 @@ function updateEnemy(e, dt) {
     if (e.y >= 10) { e.y = 10; e.state = 'leaving'; e.fright = false; }
     return;
   }
-  let speed = e.state === 'eaten' ? 15 : e.fright ? 4.2 : enemySpeed(e);
-  if (e.state !== 'eaten' && e.ty === 10 && (e.tx <= 4 || e.tx >= 14)) speed = Math.min(speed, 3.8);
+  let speed = e.state === 'eaten' ? SP().eaten : e.fright ? SP().fright : enemySpeed(e);
+  if (e.state !== 'eaten' && e.ty === 10 && (e.tx <= 4 || e.tx >= 14)) speed = Math.min(speed, SP().tunnel);
   let dist = speed * dt;
   while (dist > 0) {
     const rem = 1 - e.p;
@@ -722,6 +766,7 @@ function update(dt) {
       break;
     case 'play': {
       let left = dt;
+      updateHeld(dt);
       while (left > 0 && state === 'play') { const s = Math.min(left, 1 / 120); stepPlay(s); left -= s; }
       break;
     }
@@ -774,7 +819,7 @@ function render() {
   }
   if (grid && state !== 'title' && state !== 'over') {
     const melt = state === 'dying' ? Math.max(0, Math.min(1, (stateTime - 0.6) / 1.2)) : 0;
-    const moving = state === 'play' && player.moving && freeze <= 0;
+    const moving = state === 'play' && (player.moving || player.queue.length > 0) && freeze <= 0;
     drawPlayer(ctx, player.x, player.y, player.face, clock, moving, melt);
     if (player.x < 0.5) drawPlayer(ctx, player.x + COLS, player.y, player.face, clock, moving, melt);
     if (player.x > COLS - 1.5) drawPlayer(ctx, player.x - COLS, player.y, player.face, clock, moving, melt);
@@ -820,10 +865,22 @@ function frame(now) {
 // ---------------------------------------------------------------- Input
 function setDir(d) {
   if (!d) return;
-  player.next = d;
   if (state === 'paused') togglePause();
+  if (moveMode === 'step') {
+    if (state !== 'play' && state !== 'ready') return;
+    if (player.queue.length < 2) player.queue.push(d);
+  } else player.next = d;
 }
-// swipe anywhere (continuous steering)
+// holding a d-pad button / arrow key keeps stepping, one tile at a time
+let held = null, heldT = 0;
+function hold(d) { held = d; heldT = 0; setDir(d); }
+function release(d) { if (!d || held === d) held = null; }
+function updateHeld(dt) {
+  if (!held || moveMode !== 'step') return;
+  heldT += dt;
+  if (heldT > 0.18 && player.dir === NONE && player.queue.length === 0) player.queue.push(held);
+}
+// swipe anywhere: one swipe = one step (continuous mode: steer)
 let sw = null;
 window.addEventListener('pointerdown', ev => {
   initAudio();
@@ -833,8 +890,9 @@ window.addEventListener('pointerdown', ev => {
 window.addEventListener('pointermove', ev => {
   if (!sw || ev.pointerId !== sw.id) return;
   const dx = ev.clientX - sw.x, dy = ev.clientY - sw.y;
-  if (Math.hypot(dx, dy) < 18) return;
+  if (Math.hypot(dx, dy) < (moveMode === 'step' ? 24 : 18)) return;
   setDir(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? RIGHT : LEFT) : (dy > 0 ? DOWN : UP));
+  if (moveMode === 'step') { sw = null; return; }
   sw.x = ev.clientX; sw.y = ev.clientY;
 });
 const endSwipe = ev => { if (sw && ev.pointerId === sw.id) sw = null; };
@@ -850,9 +908,12 @@ function padAt(x, y) {
   return el && el.closest ? el.closest('#pad button') : null;
 }
 let padPointer = null;
+let padBtn = null;
 function padPress(btn) {
+  if (btn === padBtn) return;
+  padBtn = btn;
   pad.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn));
-  if (btn) setDir(DIR_BY_NAME[btn.dataset.d]);
+  if (btn) hold(DIR_BY_NAME[btn.dataset.d]); else release();
 }
 pad.addEventListener('pointerdown', ev => {
   initAudio(); ev.preventDefault();
@@ -870,10 +931,13 @@ pad.addEventListener('pointercancel', padUp);
 
 const KEYS = { ArrowUp: UP, ArrowDown: DOWN, ArrowLeft: LEFT, ArrowRight: RIGHT, w: UP, s: DOWN, a: LEFT, d: RIGHT, W: UP, S: DOWN, A: LEFT, D: RIGHT };
 window.addEventListener('keydown', e => {
-  if (KEYS[e.key]) { e.preventDefault(); initAudio(); setDir(KEYS[e.key]); }
+  if (KEYS[e.key]) { e.preventDefault(); initAudio(); if (!e.repeat) hold(KEYS[e.key]); }
   else if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') togglePause();
   else if ((e.key === 'Enter' || e.key === ' ') && !overlay.classList.contains('hidden')) startGame();
 });
+
+window.addEventListener('keyup', e => { if (KEYS[e.key]) release(KEYS[e.key]); });
+window.addEventListener('blur', () => release());
 
 // ---------------------------------------------------------------- UI
 const overlay = document.getElementById('overlay');
@@ -908,6 +972,14 @@ function startGame() {
   newGame();
 }
 document.getElementById('play').onclick = startGame;
+
+// movement option
+(function () {
+  const btns = document.querySelectorAll('#moveOpt button');
+  const sync = () => btns.forEach(b => b.classList.toggle('sel', b.dataset.m === moveMode));
+  btns.forEach(b => b.onclick = () => { initAudio(); moveMode = b.dataset.m; store.set('move', moveMode); sync(); tone(N(84), 0.07, 'triangle', 0.06); });
+  sync();
+})();
 
 // title screen: skin picker + enemy cast (animated previews)
 (function buildTitle() {
