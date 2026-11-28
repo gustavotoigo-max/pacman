@@ -47,9 +47,18 @@
     text-shadow:0 0 18px rgba(155,255,74,.55); }
   #overlay h2 { margin:0 0 4px; font-size:30px; letter-spacing:3px; }
   #overlay p { margin:6px 0; color:var(--muted); max-width:340px; line-height:1.4; }
-  #cast { display:grid; grid-template-columns:auto auto; gap:6px 14px; margin:18px 0 6px; align-items:center; text-align:left; }
-  #cast canvas { width:34px; height:34px; }
-  #cast span { font-size:14px; } #cast span b { display:block; font-size:15px; }
+  #overlay { overflow-y:auto; justify-content:safe center; }
+  .lbl { margin:16px 0 8px; font-size:11px; letter-spacing:3px; color:var(--muted); font-weight:800; }
+  #skins { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; }
+  .skin { width:80px; padding:8px 4px 6px; border-radius:16px; border:2px solid #2a1f5c; background:#140b33;
+    color:var(--fg); font:inherit; font-size:11px; font-weight:700; letter-spacing:-.2px; display:flex; flex-direction:column; align-items:center; gap:4px; cursor:pointer; }
+  .skin canvas { width:52px; height:52px; }
+  .skin.sel { border-color:var(--accent); background:#1d1446; box-shadow:0 0 14px rgba(155,255,74,.35); }
+  .skin small { font-size:10px; color:var(--muted); font-weight:600; height:12px; }
+  #cast { display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; margin:4px 0; text-align:left; max-width:360px; }
+  #cast div { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); line-height:1.2; }
+  #cast canvas { width:30px; height:30px; flex:none; }
+  #cast b { display:block; font-size:14px; }
   #play { margin-top:20px; font:inherit; font-size:20px; font-weight:800; letter-spacing:2px; color:#10240a;
     background:var(--accent); border:0; border-radius:16px; padding:14px 34px; box-shadow:0 0 24px rgba(155,255,74,.45); cursor:pointer; }
   #play:active { transform:scale(.96); }
@@ -78,6 +87,9 @@
 <div id="overlay">
   <h1>GULPY</h1>
   <p id="ovText">Coma todas as sementes do labirinto neon e fuja dos Zumbots!</p>
+  <div class="lbl">ESCOLHA SEU PERSONAGEM</div>
+  <div id="skins"></div>
+  <div class="lbl" id="castLbl">OS ZUMBOTS</div>
   <div id="cast"></div>
   <p id="ovHint">Deslize o dedo na tela ou use o controle para mover.<br>Pegue a ✸ pimenta para virar o jogo.</p>
   <button id="play">JOGAR</button>
@@ -233,40 +245,153 @@ function rrect(c, x, y, w, h, r) {
   c.lineTo(x, y + r); c.quadraticCurveTo(x, y, x + r, y); c.closePath();
 }
 
-function drawGulpy(c, cx, cy, dir, t, moving, melt = 0) {
+// ---------------------------------------------------------------- Player skins
+const SKINS = [
+  { id: 'blob',  name: 'Bolha',       glow: () => '#9bff4a' },
+  { id: 'ghost', name: 'Fantasminha', glow: () => skinColor },
+  { id: 'cat',   name: 'Gatinho',     glow: () => '#ffa64d' },
+  { id: 'chick', name: 'Pintinho',    glow: () => '#ffe14f' },
+];
+let skinId = store.get('skin', 'blob');
+if (!SKINS.some(k => k.id === skinId)) skinId = 'blob';
+const randomGhostColor = () => `hsl(${Math.floor(Math.random() * 360)},90%,68%)`;
+let skinColor = randomGhostColor(), skinRolledByUser = true;
+
+function eyes(c, d, ex, ey, sx, rx, ry, pr) {
+  for (const s of [-1, 1]) {
+    c.fillStyle = '#fff';
+    c.beginPath(); c.ellipse(ex + s * sx, ey, rx, ry, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#1b0a2a';
+    c.beginPath(); c.arc(ex + s * sx + d.x * rx * 0.4, ey + d.y * ry * 0.35, pr, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#fff';
+    c.beginPath(); c.arc(ex + s * sx + d.x * rx * 0.4 - pr * 0.4, ey + d.y * ry * 0.35 - pr * 0.4, pr * 0.35, 0, Math.PI * 2); c.fill();
+  }
+}
+
+const SKIN_DRAW = {
+  blob(c, d, t, moving, open) {
+    const g = c.createRadialGradient(-0.13, -0.16, 0.04, 0, 0, 0.46);
+    g.addColorStop(0, '#e6ffb8'); g.addColorStop(0.55, '#9bff4a'); g.addColorStop(1, '#4fbf14');
+    c.fillStyle = g;
+    c.beginPath(); c.arc(0, 0, 0.43, 0, Math.PI * 2); c.fill();
+    c.shadowBlur = 0;
+    c.fillStyle = '#2a0b3a';
+    c.beginPath(); c.ellipse(d.x * 0.2, 0.12 + d.y * 0.16, 0.08 + 0.06 * open, 0.04 + 0.1 * open, 0, 0, Math.PI * 2); c.fill();
+    eyes(c, d, d.x * 0.07, -0.12 + d.y * 0.05, 0.13, 0.09, 0.11, 0.045);
+  },
+  ghost(c, d, t, moving, open) {
+    c.rotate(d.x * 0.1);
+    const col = skinColor;
+    c.fillStyle = col;
+    c.beginPath();
+    c.arc(0, -0.06, 0.38, Math.PI, 0);
+    c.lineTo(0.38, 0.3);
+    const n = 4, w = 0.76 / n, ph = t * (moving ? 14 : 5);
+    for (let i = 0; i < n; i++) {
+      const x0 = 0.38 - i * w;
+      c.quadraticCurveTo(x0 - w / 2, 0.3 + 0.13 + Math.sin(ph + i * 1.7) * 0.05, x0 - w, 0.3);
+    }
+    c.closePath(); c.fill();
+    c.shadowBlur = 0;
+    // shine
+    c.fillStyle = 'rgba(255,255,255,.35)';
+    c.beginPath(); c.ellipse(-0.17, -0.25, 0.08, 0.12, -0.5, 0, Math.PI * 2); c.fill();
+    // blush
+    c.fillStyle = 'rgba(255,120,170,.55)';
+    c.beginPath(); c.ellipse(-0.22 + d.x * 0.06, 0.06, 0.06, 0.035, 0, 0, Math.PI * 2); c.ellipse(0.22 + d.x * 0.06, 0.06, 0.06, 0.035, 0, 0, Math.PI * 2); c.fill();
+    eyes(c, d, d.x * 0.07, -0.08 + d.y * 0.04, 0.13, 0.085, 0.11, 0.05);
+    c.fillStyle = '#2a0b3a';
+    c.beginPath(); c.ellipse(d.x * 0.08, 0.1 + d.y * 0.03, 0.04 + 0.03 * open, 0.025 + 0.06 * open, 0, 0, Math.PI * 2); c.fill();
+  },
+  cat(c, d, t, moving, open) {
+    const fur = '#ffa64d', dark = '#e07a1f';
+    // tail
+    c.strokeStyle = fur; c.lineWidth = 0.1; c.lineCap = 'round';
+    const wag = Math.sin(t * (moving ? 14 : 4)) * 0.15;
+    c.beginPath(); c.moveTo(-d.x * 0.25, 0.25); c.quadraticCurveTo(-d.x * 0.48 - 0.05, 0.2, -d.x * 0.42 + wag, -0.08); c.stroke();
+    // ears
+    c.fillStyle = fur;
+    const earT = moving ? Math.sin(t * 18) * 0.02 : 0;
+    for (const s of [-1, 1]) {
+      c.beginPath(); c.moveTo(s * 0.34, -0.12); c.lineTo(s * 0.3, -0.46 + earT); c.lineTo(s * 0.08, -0.3); c.closePath(); c.fill();
+    }
+    c.fillStyle = '#ff9fc4';
+    for (const s of [-1, 1]) { c.beginPath(); c.moveTo(s * 0.29, -0.17); c.lineTo(s * 0.28, -0.38 + earT); c.lineTo(s * 0.15, -0.27); c.closePath(); c.fill(); }
+    // head
+    c.fillStyle = fur;
+    c.beginPath(); c.ellipse(0, 0.03, 0.39, 0.35, 0, 0, Math.PI * 2); c.fill();
+    c.shadowBlur = 0;
+    // stripes
+    c.strokeStyle = dark; c.lineWidth = 0.045;
+    c.beginPath(); for (const x of [-0.08, 0, 0.08]) { c.moveTo(x, -0.31); c.lineTo(x * 0.8, -0.2); } c.stroke();
+    // muzzle
+    c.fillStyle = '#fff3e0';
+    c.beginPath(); c.ellipse(d.x * 0.06, 0.15, 0.17, 0.11, 0, 0, Math.PI * 2); c.fill();
+    eyes(c, d, d.x * 0.06, -0.06 + d.y * 0.03, 0.14, 0.075, 0.095, 0.045);
+    c.fillStyle = '#ff6f9f';
+    c.beginPath(); c.moveTo(d.x * 0.06 - 0.04, 0.09); c.lineTo(d.x * 0.06 + 0.04, 0.09); c.lineTo(d.x * 0.06, 0.13); c.closePath(); c.fill();
+    c.fillStyle = '#2a0b3a';
+    c.beginPath(); c.ellipse(d.x * 0.06, 0.18, 0.035 + 0.02 * open, 0.01 + 0.05 * open, 0, 0, Math.PI * 2); c.fill();
+    // whiskers
+    c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineWidth = 0.02;
+    c.beginPath();
+    for (const s of [-1, 1]) for (const k of [-1, 1]) { c.moveTo(d.x * 0.06 + s * 0.15, 0.15 + k * 0.02); c.lineTo(d.x * 0.06 + s * 0.42, 0.13 + k * 0.06); }
+    c.stroke();
+  },
+  chick(c, d, t, moving, open) {
+    const body = '#ffe14f';
+    // feet
+    c.fillStyle = '#ff8a1f';
+    const step = moving && Math.sin(t * 22) > 0 ? 0.03 : 0;
+    c.fillRect(-0.15, 0.32 - step, 0.09, 0.09); c.fillRect(0.06, 0.32 - (0.03 - step) * (moving ? 1 : 0), 0.09, 0.09);
+    // body
+    const g = c.createRadialGradient(-0.12, -0.15, 0.03, 0, 0, 0.45);
+    g.addColorStop(0, '#fff7c2'); g.addColorStop(1, '#f5c400');
+    c.fillStyle = g;
+    c.beginPath(); c.arc(0, 0, 0.38, 0, Math.PI * 2); c.fill();
+    c.shadowBlur = 0;
+    // tuft
+    c.strokeStyle = '#f5c400'; c.lineWidth = 0.05; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(0, -0.36); c.quadraticCurveTo(0.04, -0.5, 0.12, -0.46); c.moveTo(0, -0.36); c.quadraticCurveTo(-0.06, -0.52, -0.1, -0.44); c.stroke();
+    // wings
+    const flap = moving ? Math.sin(t * 26) * 0.5 : 0.1;
+    c.fillStyle = '#f5c400';
+    for (const s of [-1, 1]) {
+      c.save(); c.translate(s * 0.34, 0.06); c.rotate(s * (0.3 + flap));
+      c.beginPath(); c.ellipse(s * 0.06, 0, 0.12, 0.07, 0, 0, Math.PI * 2); c.fill(); c.restore();
+    }
+    // cheeks
+    c.fillStyle = 'rgba(255,120,120,.5)';
+    c.beginPath(); c.arc(-0.21 + d.x * 0.05, 0.07, 0.05, 0, Math.PI * 2); c.arc(0.21 + d.x * 0.05, 0.07, 0.05, 0, Math.PI * 2); c.fill();
+    eyes(c, d, d.x * 0.06, -0.08 + d.y * 0.03, 0.12, 0.065, 0.08, 0.04);
+    // beak (opens)
+    const bx = d.x * 0.1, by = 0.05 + d.y * 0.04;
+    c.fillStyle = '#ff8a1f';
+    c.beginPath(); c.moveTo(bx - 0.08, by); c.lineTo(bx + 0.08, by); c.lineTo(bx, by - 0.07 - open * 0.03); c.closePath(); c.fill();
+    c.fillStyle = '#e8650a';
+    c.beginPath(); c.moveTo(bx - 0.07, by + 0.01 + open * 0.05); c.lineTo(bx + 0.07, by + 0.01 + open * 0.05); c.lineTo(bx, by + 0.07 + open * 0.07); c.closePath(); c.fill();
+  },
+};
+
+function drawPlayer(c, cx, cy, dir, t, moving, melt = 0, id = skinId) {
   const d = dir === NONE ? RIGHT : dir;
   const sq = moving ? Math.sin(t * 18) * 0.06 : 0;
+  const skin = SKINS.find(k => k.id === id) || SKINS[0];
   c.save();
   c.translate(cx, cy);
-  if (melt > 0) {
+  if (id === 'ghost') {
+    c.translate(0, Math.sin(t * 5) * 0.04);
+    if (melt > 0) { c.globalAlpha = Math.max(0, 1 - melt); c.translate(0, -melt * 0.8); c.scale(1 - melt * 0.4, 1 + melt * 0.3); }
+  } else if (melt > 0) {
     c.globalAlpha = Math.max(0, 1 - Math.max(0, melt - 0.7) / 0.3);
     c.translate(0, melt * 0.3);
     c.scale(1 + melt * 0.7, Math.max(0.08, 1 - melt));
   } else {
     c.scale(1 + sq * (d.x ? 1 : -1), 1 - sq * (d.x ? 1 : -1));
   }
-  // glow + body
-  c.shadowColor = '#9bff4a'; c.shadowBlur = T * DPR * 0.5;
-  const g = c.createRadialGradient(-0.13, -0.16, 0.04, 0, 0, 0.46);
-  g.addColorStop(0, '#e6ffb8'); g.addColorStop(0.55, '#9bff4a'); g.addColorStop(1, '#4fbf14');
-  c.fillStyle = g;
-  c.beginPath(); c.arc(0, 0, 0.43, 0, Math.PI * 2); c.fill();
-  c.shadowBlur = 0;
-  // mouth (round "gulp") on the facing side
+  c.shadowColor = skin.glow(); c.shadowBlur = T * DPR * 0.5;
   const open = moving ? Math.sin(t * 22) * 0.5 + 0.5 : 0.25;
-  const mx = d.x * 0.2, my = 0.12 + d.y * 0.16;
-  c.fillStyle = '#2a0b3a';
-  c.beginPath(); c.ellipse(mx, my, 0.08 + 0.06 * open, 0.04 + 0.1 * open, 0, 0, Math.PI * 2); c.fill();
-  if (melt < 0.5) {
-    // eyes
-    const ex = d.x * 0.07, ey = -0.12 + d.y * 0.05;
-    for (const s of [-1, 1]) {
-      c.fillStyle = '#fff';
-      c.beginPath(); c.ellipse(ex + s * 0.13, ey, 0.09, 0.11, 0, 0, Math.PI * 2); c.fill();
-      c.fillStyle = '#1b0a2a';
-      c.beginPath(); c.arc(ex + s * 0.13 + d.x * 0.035, ey + d.y * 0.04, 0.045, 0, Math.PI * 2); c.fill();
-    }
-  }
+  SKIN_DRAW[skin.id](c, d, t, moving, open);
   c.restore();
 }
 
@@ -402,6 +527,8 @@ elHi.textContent = hi;
 
 function newGame() {
   score = 0; lives = 3; level = 1; extraGiven = false; popups = [];
+  if (!skinRolledByUser) skinColor = randomGhostColor();
+  skinRolledByUser = false;
   addScore(0);
   resetGrid(); resetActors();
   setState('ready');
@@ -648,9 +775,9 @@ function render() {
   if (grid && state !== 'title' && state !== 'over') {
     const melt = state === 'dying' ? Math.max(0, Math.min(1, (stateTime - 0.6) / 1.2)) : 0;
     const moving = state === 'play' && player.moving && freeze <= 0;
-    drawGulpy(ctx, player.x, player.y, player.face, clock, moving, melt);
-    if (player.x < 0.5) drawGulpy(ctx, player.x + COLS, player.y, player.face, clock, moving, melt);
-    if (player.x > COLS - 1.5) drawGulpy(ctx, player.x - COLS, player.y, player.face, clock, moving, melt);
+    drawPlayer(ctx, player.x, player.y, player.face, clock, moving, melt);
+    if (player.x < 0.5) drawPlayer(ctx, player.x + COLS, player.y, player.face, clock, moving, melt);
+    if (player.x > COLS - 1.5) drawPlayer(ctx, player.x - COLS, player.y, player.face, clock, moving, melt);
   }
   ctx.restore();
 
@@ -676,7 +803,7 @@ function render() {
   const fy = ROWS + 0.2;
   for (let i = 0; i < Math.min(lives - (state === 'play' || state === 'clear' ? 1 : 0), 6); i++) {
     ctx.save(); ctx.translate(0.6 + i * 1.1, fy); ctx.scale(0.75, 0.75);
-    drawGulpy(ctx, 0, 0, RIGHT, 0, false); ctx.restore();
+    drawPlayer(ctx, 0, 0, RIGHT, 0, false); ctx.restore();
   }
   for (let i = 0; i < Math.min(level, 7); i++) drawGem(ctx, COLS - 1.6 - i * 0.9, fy, 0.75, gemFor(level - i).color, 0);
 }
@@ -771,7 +898,7 @@ function showOverlay(kind) {
     h.style.fontSize = '38px';
     document.getElementById('ovText').innerHTML = `Você fez <b style="color:#fff">${score}</b> pontos no nível ${level}.` + (score >= hi && score > 0 ? '<br>🏆 Novo recorde!' : '');
     document.getElementById('ovHint').textContent = 'Recorde: ' + hi;
-    document.getElementById('cast').style.display = 'none';
+    document.getElementById('cast').style.display = 'none'; document.getElementById('castLbl').style.display = 'none';
     document.getElementById('play').textContent = 'JOGAR DE NOVO';
   }
 }
@@ -782,28 +909,54 @@ function startGame() {
 }
 document.getElementById('play').onclick = startGame;
 
-// title cast previews
-(function buildCast() {
+// title screen: skin picker + enemy cast (animated previews)
+(function buildTitle() {
+  const previews = [];
+  const skinsEl = document.getElementById('skins');
+  for (const sk of SKINS) {
+    const b = document.createElement('button');
+    b.className = 'skin' + (sk.id === skinId ? ' sel' : '');
+    const c = document.createElement('canvas');
+    const label = document.createElement('span'); label.textContent = sk.name;
+    const hint = document.createElement('small'); hint.textContent = sk.id === 'ghost' ? '🎲 nova cor' : '';
+    b.append(c, label, hint);
+    b.onclick = () => {
+      initAudio();
+      if (sk.id === 'ghost' && skinId === 'ghost') skinColor = randomGhostColor();
+      skinRolledByUser = true;
+      skinId = sk.id; store.set('skin', skinId);
+      skinsEl.querySelectorAll('.skin').forEach(x => x.classList.toggle('sel', x === b));
+      tone(N(sk.id === 'ghost' ? 79 : 84), 0.07, 'triangle', 0.06);
+    };
+    skinsEl.append(b);
+    previews.push({ c, size: 52, draw: (x, t) => drawPlayer(x, 0.5, 0.52, RIGHT, t, skinId === sk.id) , id: sk.id });
+  }
   const cast = document.getElementById('cast');
-  const items = [{ kind: 'p', name: 'Gulpy', desc: 'você! uma bolha faminta' }, ...ENEMY_DEFS.map(d => ({ kind: 'e', ...d }))];
-  const canvases = [];
-  for (const it of items) {
+  for (const d of ENEMY_DEFS) {
+    const row = document.createElement('div');
     const c = document.createElement('canvas');
     const s = document.createElement('span');
-    s.innerHTML = `<b style="color:${it.kind === 'p' ? '#9bff4a' : it.color}">${it.name}</b>${it.desc}`;
-    cast.append(c, s); canvases.push([c, it]);
+    s.innerHTML = `<b style="color:${d.color}">${d.name}</b>${d.desc}`;
+    row.append(c, s); cast.append(row);
+    previews.push({ c, size: 30, draw: (x, t) => drawBot(x, 0.5, 0.58, d.color, LEFT, t, 'normal') });
   }
-  function draw(t) {
-    if (overlay.classList.contains('hidden')) { requestAnimationFrame(draw); return; }
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    for (const [c, it] of canvases) {
-      c.width = c.height = Math.round(34 * dpr);
-      const x = c.getContext('2d');
-      const savedT = T, savedD = DPR; T = 34; DPR = dpr;
-      x.setTransform(34 * dpr, 0, 0, 34 * dpr, 0, 0);
-      if (it.kind === 'p') drawGulpy(x, 0.5, 0.55, RIGHT, t / 1000, true);
-      else drawBot(x, 0.5, 0.58, it.color, LEFT, t / 1000, 'normal');
-      T = savedT; DPR = savedD;
+  function draw(now) {
+    if (!overlay.classList.contains('hidden')) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      for (const p of previews) {
+        const px = Math.round(p.size * dpr);
+        if (p.c.width !== px) { p.c.width = p.c.height = px; }
+        const x = p.c.getContext('2d');
+        x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, px, px);
+        const savedT = T, savedD = DPR; T = p.size * 0.22; DPR = dpr;
+        x.setTransform(px * 0.8, 0, 0, px * 0.8, px * 0.1, px * 0.1);
+        if (p.id) {
+          // selected skin walks, others idle
+          p.draw = ((id) => (xx, t) => drawPlayer(xx, 0.5, 0.52, RIGHT, t, skinId === id, 0, id))(p.id);
+        }
+        p.draw(x, now / 1000);
+        T = savedT; DPR = savedD;
+      }
     }
     requestAnimationFrame(draw);
   }
