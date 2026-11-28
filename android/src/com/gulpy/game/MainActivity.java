@@ -1,6 +1,10 @@
 package com.gulpy.game;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.drawable.Icon;
+import android.os.Build;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
@@ -39,6 +43,35 @@ public class MainActivity extends Activity {
         if (state != null) web.restoreState(state);
         else web.loadUrl("file:///android_asset/index.html");
         hideSystemUi();
+        offerHomeShortcut();
+    }
+
+    /**
+     * Sideloaded apps get no home-screen icon on Android 8+, so on first launch
+     * ask the launcher to pin one (the user confirms in a system dialog).
+     * Uses reflection because this is compiled against API 23.
+     */
+    private void offerHomeShortcut() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        SharedPreferences prefs = getSharedPreferences("gulpy", MODE_PRIVATE);
+        if (prefs.getBoolean("shortcutAsked", false)) return;
+        prefs.edit().putBoolean("shortcutAsked", true).apply();
+        try {
+            Class<?> smClass = Class.forName("android.content.pm.ShortcutManager");
+            Object sm = getSystemService(smClass);
+            if (sm == null || !(Boolean) smClass.getMethod("isRequestPinShortcutSupported").invoke(sm)) return;
+            Intent launch = new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN);
+            Class<?> builderClass = Class.forName("android.content.pm.ShortcutInfo$Builder");
+            Object b = builderClass.getConstructor(android.content.Context.class, String.class).newInstance(this, "gulpy-home");
+            builderClass.getMethod("setShortLabel", CharSequence.class).invoke(b, "Gulpy");
+            builderClass.getMethod("setIcon", Icon.class).invoke(b, Icon.createWithResource(this, R.mipmap.ic_launcher));
+            builderClass.getMethod("setIntent", Intent.class).invoke(b, launch);
+            Object info = builderClass.getMethod("build").invoke(b);
+            smClass.getMethod("requestPinShortcut", Class.forName("android.content.pm.ShortcutInfo"), android.content.IntentSender.class)
+                    .invoke(sm, info, null);
+        } catch (Throwable ignored) {
+            // launcher doesn't support pinning; the app is still in the app drawer
+        }
     }
 
     private void hideSystemUi() {
